@@ -127,9 +127,14 @@ class MoltenKernel:
         """
         if not self.options.debug_cell_source or span.begin.lineno < 1:
             return ""
-        path = self.nvim.funcs.fnamemodify(self.nvim.buffers[span.bufno].name, ":p")
-        if not path:
+        # The raw name is tested before expanding it, not after: fnamemodify("", ":p")
+        # answers the working directory, so an unnamed buffer would otherwise be
+        # marked with a directory -- a path no breakpoint can match and a bogus
+        # linecache entry in the kernel.
+        name = self.nvim.buffers[span.bufno].name
+        if not name:
             return ""
+        path = self.nvim.funcs.fnamemodify(name, ":p")
         return f"# molten-source: {path}\n" + "\n" * (span.begin.lineno - 1)
 
     def run_code(self, code: str, span: CodeCell) -> None:
