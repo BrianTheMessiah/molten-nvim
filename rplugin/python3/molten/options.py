@@ -38,6 +38,7 @@ class MoltenOptions:
     cover_empty_lines: bool
     cover_lines_starting_with: List[str]
     copy_output: bool
+    debug_cell_source: bool
     enter_output_behavior: str
     image_location: str
     image_provider: str
@@ -78,6 +79,7 @@ class MoltenOptions:
             ("molten_cover_empty_lines", False),
             ("molten_cover_lines_starting_with", []),
             ("molten_copy_output", False),
+            ("molten_debug_cell_source", False),
             ("molten_enter_output_behavior", "open_then_enter"),
             ("molten_image_location", "both"), # "both", "float", "virt"
             ("molten_image_provider", "none"),

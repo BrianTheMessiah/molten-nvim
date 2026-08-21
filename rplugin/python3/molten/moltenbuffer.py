@@ -105,10 +105,37 @@ class MoltenKernel:
 
         self.runtime.restart()
 
+    def debug_prologue(self, span: CodeCell) -> str:
+        """Lines to send above a cell so a debugger can map its frames to the buffer.
+
+        Jupyter kernels compile a cell under a name of their own choosing --
+        ipykernel uses /tmp/ipykernel_<pid>/<hash of the source>.py -- so a
+        breakpoint set on line 14 of the file the user is looking at can never
+        match a frame, and cell breakpoints silently do nothing. Nothing in the
+        execute_request protocol carries a cell's origin, so the only place to
+        put it is the cell itself.
+
+        The prologue is a `# molten-source: <path>` comment followed by blank
+        lines, exactly as many as it takes for the cell's first line to land on
+        its own line number in the buffer. Kernel-side tooling that recognises
+        the comment then sees both the right file and the right lines; a kernel
+        that does not recognise it sees a comment and some blank lines.
+
+        Empty unless `g:molten_debug_cell_source` is set, so this costs nothing
+        by default. Also empty for a cell that starts on line 1, which leaves no
+        room for the comment, and for a buffer with no file name.
+        """
+        if not self.options.debug_cell_source or span.begin.lineno < 1:
+            return ""
+        path = self.nvim.funcs.fnamemodify(self.nvim.buffers[span.bufno].name, ":p")
+        if not path:
+            return ""
+        return f"# molten-source: {path}\n" + "\n" * (span.begin.lineno - 1)
+
     def run_code(self, code: str, span: CodeCell) -> None:
         if not self.try_delete_overlapping_cells(span):
             return
-        self.runtime.run_code(code)
+        self.runtime.run_code(self.debug_prologue(span) + code)
 
         self.outputs[span] = OutputBuffer(
             self.nvim, self.canvas, self.extmark_namespace, self.options

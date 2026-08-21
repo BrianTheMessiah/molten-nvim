@@ -336,6 +336,36 @@ class Molten:
 
         kernel.run_code(code, span)
 
+    @pynvim.function("MoltenRunSilent", sync=True)  # type: ignore
+    @nvimui  # type: ignore
+    def function_run_silent(self, args: List[str]) -> bool:
+        """Run code on a kernel without creating a cell or an output for it.
+
+        Takes [kernel_id, code]. For setup a plugin needs in the kernel rather
+        than something the user asked to see -- arming a formatter, starting a
+        debug adapter -- where MoltenEvaluateArgument's zero-width cell would
+        both show up and take a place in the queue that pairs outputs to cells.
+
+        The kernel's replies are discarded, so nothing here may be something
+        whose output matters. Returns False when the named kernel is not
+        attached to the current buffer.
+        """
+        if len(args) != 2:
+            notify_error(
+                self.nvim,
+                f"Wrong number of arguments passed to MoltenRunSilent, expected 2, given {len(args)}",
+            )
+            return False
+
+        self._initialize_if_necessary()
+        kernel_id, code = args
+        for kernel in self.buffers.get(self.nvim.current.buffer.number, []):
+            if kernel.kernel_id == kernel_id:
+                kernel.runtime.run_code(code)
+                return True
+        notify_error(self.nvim, f"Kernel {kernel_id} not found")
+        return False
+
     @pynvim.function("MoltenUpdateOption", sync=True)  # type: ignore
     @nvimui  # type: ignore
     def function_update_option(self, args) -> None:

@@ -185,6 +185,7 @@ variable, their values, and a brief description.
 | `g:molten_cover_empty_lines`                  | `true` \| (`false`)                                         | The output window and virtual text will be shown just below the last line of code in the cell.|
 | `g:molten_cover_lines_starting_with`          | (`{}`) \| array of str                                      | When `cover_empty_lines` is true, also covers lines starting with these strings |
 | `g:molten_copy_output`                        | `true` \| (`false`)                                         | Copy evaluation output to clipboard automatically (requires [`pyperclip`](#requirements))|
+| `g:molten_debug_cell_source`                  | `true` \| (`false`)                                         | Send a `# molten-source: <path>` comment and blank padding above every cell, so the cell's lines land on their own buffer line numbers and a debugger attached to the kernel can bind breakpoints inside cell bodies. See [Debugging cells](./docs/Debugging.md) |
 | `g:molten_enter_output_behavior`              | (`"open_then_enter"`) \| `"open_and_enter"` \| `"no_open"`  | The behavior of [MoltenEnterOutput](#moltenenteroutput) |
 | `g:molten_image_location`                     | (`"both"`) \| `"float"` \| `"virt"` \|                      | Where images will be displayed, either the floating window only, virtual text output only, or both. `"virt"` requires `molten_virt_text_output = true` |
 | `g:molten_image_provider`                     | (`"none"`) \| `"image.nvim"` \| `"wezterm"` \|              | How images are displayed see [Images](#images) for more details |
@@ -346,6 +347,26 @@ vim.fn.MoltenEvaluateRange("ir", 1, 3, 4, 20)
 
 _When there are multiple kernels attached to the buffer, and this function is called without
 a `kernel_id`, the user will be prompted for a kernel with vim.ui.select_
+
+</details>
+
+<details>
+  <summary>MoltenRunSilent</summary>
+
+Run code on a kernel without creating a cell or an output for it. Takes a kernel id and a
+string of code.
+
+Intended for setup a plugin needs in the kernel rather than something the user asked to see:
+arming a formatter, starting a debug adapter, importing a helper. `MoltenEvaluateArgument`
+can do the same job, but it creates a zero-width cell, which both shows up and takes a place
+in the queue that pairs kernel messages to cells.
+
+The kernel's replies are discarded, so don't use this for anything whose output matters.
+Returns `false` when the named kernel isn't attached to the current buffer.
+
+```lua
+vim.fn.MoltenRunSilent(vim.fn.MoltenRunningKernels(true)[1], "import numpy")
+```
 
 </details>
 
