@@ -41,6 +41,22 @@ image_api.render = function(identifier, geometry)
   end
 end
 
+---How many screen rows below its anchor line a picture starts at.
+---
+---Set before `render`, so that a picture's FIRST paint already lands on the rows the output
+---box reserved for it. Without it the picture paints at the anchor's own screen row until
+---something else recomputes the offset -- which is a cursor move, so the plot appeared over
+---the code and then jumped once the cursor was touched. Measured in kitty at 171x60.
+---@param identifier string the image's key, which is its file path
+---@param rows integer screen rows between the anchor line and the picture's first row
+---@return nil
+image_api.set_offset = function(identifier, rows)
+  local img = images[identifier]
+  if img then
+    img.render_offset_top = rows
+  end
+end
+
 image_api.clear = function(identifier)
   images[identifier]:clear()
 end

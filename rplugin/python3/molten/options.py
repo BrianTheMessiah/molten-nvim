@@ -17,6 +17,9 @@ class HL:
     foot = "MoltenOutputFooter"
     cell = "MoltenCell"
     virtual_text = "MoltenVirtualText"
+    box = "MoltenOutputBox"
+    box_ordinal = "MoltenOutputBoxOrdinal"
+    box_image = "MoltenOutputBoxImage"
 
     defaults = {
         border_norm: "FloatBorder",
@@ -27,6 +30,12 @@ class HL:
         foot: "FloatFooter",
         cell: "CursorLine",
         virtual_text: "Comment",
+        box: virtual_text,
+        box_ordinal: "Title",
+        # Every cell of these rows is a space with a picture painted over it, so the group
+        # exists to be FOUND rather than to be seen: `molten_images.output_offset` counts
+        # the rows above a picture by looking for it.
+        box_image: virtual_text,
     }
 
 

@@ -4,6 +4,7 @@ from typing import Any, List, Optional, Tuple, Union
 from pynvim import Nvim
 from pynvim.api import Buffer, Window
 
+from molten import outputbox
 from molten.images import Canvas
 from molten.outputchunks import ImageOutputChunk, Output, OutputStatus
 from molten.options import MoltenOptions
@@ -159,17 +160,35 @@ class OutputBuffer:
                 {"scope": "local", "win": self.display_win.handle},
             )
 
-    def build_output_text(self, shape, buf: int, virtual: bool) -> Tuple[List[str], int]:
+    def build_output_text(
+        self, shape, buf: int, virtual: bool
+    ) -> Tuple[List[str], int, List[Tuple[int, int, int]]]:
+        """The output's rows, its height, and where each picture among them sits.
+
+        The third return is one `(row, height, width)` per picture, with `row` an index
+        into the returned lines. The box drawn round virtual output needs it twice over:
+        to leave those rows blank rather than bordering a space, and to tell image.nvim
+        which row to paint at. Both are the same number, worked out once.
+
+        shape: the (col, row, width, height) the chunks are placed against.
+        buf: the buffer the output belongs to.
+        virtual: whether this is the inline output rather than the float's.
+        """
         lineno = 1 # we add a status line at the top in the end
         lines_str = ""
         # images are rendered with virtual lines by image.nvim
         virtual_lines = 0
+        pictures: List[Tuple[int, int, int]] = []
         if len(self.output.chunks) > 0:
             x = 0
             for chunk in self.output.chunks:
                 y = lineno
                 if virtual:
                     y = shape[1]
+                # Where this chunk's first line lands, counted before it is added and
+                # before the header goes in front of everything. Read here rather than
+                # after, so a chunk spanning several lines is recorded at its first.
+                start = lines_str.count("\n")
                 chunktext, virt_lines = chunk.place(
                     buf,
                     self.options,
@@ -180,6 +199,9 @@ class OutputBuffer:
                     virtual,
                     winnr=self.nvim.current.window.handle if virtual else None,
                 )
+                if isinstance(chunk, ImageOutputChunk) and chunk.img_identifier is not None:
+                    size = self.canvas.img_size(chunk.img_identifier)
+                    pictures.append((start, size["height"], size["width"]))
                 lines_str += chunktext
                 lineno += chunktext.count("\n")
                 virtual_lines += virt_lines
@@ -200,7 +222,11 @@ class OutputBuffer:
             lines.pop()
 
         lines.insert(0, self._get_header_text(self.output))
-        return lines, len(lines) - 1 + virtual_lines
+        # The header pushed every recorded row down by one. A picture whose rows the
+        # character limit above cut away is dropped rather than reported off the end.
+        pictures = [(row + 1, height, width) for row, height, width in pictures]
+        pictures = [p for p in pictures if p[0] < len(lines)]
+        return lines, len(lines) - 1 + virtual_lines, pictures
 
     def show_virtual_output(self, anchor: Position) -> None:
         if self.displayed_status == OutputStatus.DONE and self.virt_text_id is not None:
@@ -231,27 +257,117 @@ class OutputBuffer:
         if win_row > last:
             win_row = last
 
+        # The kernel's own lines are wrapped against the box's inside, not the window's,
+        # or a line as wide as the window wraps into the border drawn at its right.
+        inner_limit = max(1, win_width - outputbox.COLUMNS)
         shape = (
             win_col,
             win_row,
-            win_width,
+            inner_limit,
             win_height,
         )
-        lines, _ = self.build_output_text(shape, anchor.bufno, True)
-        l = len(lines)
-        if l > self.options.virt_text_max_lines:
-            lines = lines[: self.options.virt_text_max_lines - 1]
-            lines.append(f"󰁅 {l - self.options.virt_text_max_lines + 1} More Lines ")
+        lines, _, pictures = self.build_output_text(shape, anchor.bufno, True)
+        lines = self._truncate_output(lines)
+        visible = self._visible_pictures(pictures, len(lines))
+
+        image_rows = set()
+        for _, row, height, _ in visible:
+            image_rows.update(range(row, row + height))
 
         self.virt_text_id = buf.api.set_extmark(
             self.extmark_namespace,
             win_row,
             0,
             {
-                "virt_lines": [[(line, self.options.hl.virtual_text)] for line in lines],
+                "virt_lines": outputbox.box(
+                    lines,
+                    [self.nvim.funcs.strdisplaywidth(line) for line in lines],
+                    image_rows,
+                    [width for _, _, _, width in visible],
+                    self._cell_ordinal(anchor),
+                    inner_limit,
+                    self.options.hl.box,
+                    self.options.hl.box_ordinal,
+                    self.options.hl.box_image,
+                ),
             },
         )
+        # Before `present`, so a picture's FIRST paint already lands on the rows the box
+        # reserved. Left to the editor's own realignment it would paint at the anchor's own
+        # screen row -- over the code -- until a cursor move recomputed the offset.
+        for chunk, row, _, _ in visible:
+            self.canvas.set_offset(chunk.img_identifier, outputbox.image_offset(row))
         self.canvas.present()
+
+    def _truncate_output(self, lines: List[str]) -> List[str]:
+        """The output's rows cut to `virt_text_max_lines`, with a row saying what was cut.
+
+        Two fewer than the option says, because the box's own top and bottom rules are
+        virtual lines too and the option is a budget of screen rows.
+
+        lines: every row of the output, header first.
+        """
+        budget = self.options.virt_text_max_lines - 2
+        if budget < 1 or len(lines) <= budget:
+            return lines
+        hidden = len(lines) - budget + 1
+        return lines[: budget - 1] + [f"󰁅 {hidden} More Lines "]
+
+    def _visible_pictures(
+        self, pictures: List[Tuple[int, int, int]], kept: int
+    ) -> List[Tuple[ImageOutputChunk, int, int, int]]:
+        """The pictures whose rows all survived the truncation, paired with their chunks.
+
+        One whose rows were cut is taken off the canvas rather than left to paint over
+        whatever the truncation put in their place -- the `More Lines` row, and the box's
+        own bottom rule.
+
+        The pairing is by position: `build_output_text` walks the chunks in order and
+        records one entry per picture chunk it places, so the two lists agree index for
+        index. A picture the character limit cut is already absent from both.
+
+        pictures: `(row, height, width)` per picture, as `build_output_text` reports them.
+        kept: how many output rows are actually being drawn.
+        """
+        chunks = [
+            chunk
+            for chunk in self.output.chunks
+            if isinstance(chunk, ImageOutputChunk) and chunk.img_identifier is not None
+        ]
+        visible = []
+        for chunk, (row, height, width) in zip(chunks, pictures):
+            if outputbox.image_rows_visible(row, height, kept):
+                visible.append((chunk, row, height, width))
+            elif chunk.img_identifier is not None:
+                self.canvas.remove_image(chunk.img_identifier)
+        return visible
+
+    def _cell_ordinal(self, anchor: Position) -> Optional[int]:
+        """Which cell of the file this output belongs to, counting from one.
+
+        `Out[7]` in the header is the seventh thing the KERNEL ran; this is the seventh
+        cell in the FILE, and the two part company the moment anything is re-run. The
+        editor is the only one that can answer it, since molten never parses the markers.
+
+        None whenever the editor has no answer -- a line evaluation, a buffer with no
+        markers, or a configuration that does not provide `molten_cells` at all, which is
+        every configuration but this one. The box is then drawn with no number rather than
+        not drawn.
+
+        anchor: where the output is hung, which is the cell's LAST line, not its marker.
+        """
+        try:
+            ordinal = self.nvim.exec_lua(
+                "local ok, cells = pcall(require, 'molten_cells')\n"
+                "if not ok or not cells.ordinal_at then return nil end\n"
+                "local buf, lnum = ...\n"
+                "return cells.ordinal_at(buf, lnum)",
+                anchor.bufno,
+                anchor.lineno + 1,
+            )
+        except Exception:
+            return None
+        return ordinal if isinstance(ordinal, int) else None
 
     def calculate_offset(self, anchor: Position) -> int:
         offset = 0
@@ -310,7 +426,10 @@ class OutputBuffer:
             win_width - sign_col_width,
             win_height,
         )
-        lines, real_height = self.build_output_text(shape, self.display_buf.number, False)
+        # The float has a border of its own and image.nvim reserves the picture's rows
+        # inside it, so the third return -- where each picture sits among the box's rows --
+        # means nothing here.
+        lines, real_height, _ = self.build_output_text(shape, self.display_buf.number, False)
 
         # You can't append lines normally, there will be a blank line at the top
         self.display_buf[0] = lines[0]

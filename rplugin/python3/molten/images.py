@@ -78,6 +78,21 @@ class Canvas(ABC):
         str the identifier for the image
         """
 
+    def set_offset(self, identifier: str, rows: int) -> None:
+        """
+        Say how many screen rows below its anchor line a picture starts at.
+
+        A no-op for a provider that does not paint over the buffer's own rows. Takes
+        effect on the next call to present().
+
+        Parameters
+        - identifier: str
+          The identifier for the image to place.
+        - rows: int
+          Screen rows between the anchor line and the picture's first row. With the
+          output box drawn, that is the picture's row among the box's virtual lines.
+        """
+
     @abstractmethod
     def remove_image(self, identifier: str) -> None:
         """
@@ -187,6 +202,9 @@ class ImageNvimCanvas(Canvas):
         )
         self.to_make_visible.add(img)
         return img
+
+    def set_offset(self, identifier: str, rows: int) -> None:
+        self.image_api.set_offset(identifier, rows)
 
     def remove_image(self, identifier: str) -> None:
         self.to_make_invisible.add(identifier)
