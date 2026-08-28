@@ -16,6 +16,7 @@ from datetime import datetime
 from pynvim import Nvim
 
 
+from molten import outputbox
 from molten.images import Canvas
 from molten.options import MoltenOptions
 from molten.utils import notify_error
@@ -167,10 +168,17 @@ class ImageOutputChunk(OutputChunk):
             lineno,
             bufnr,
             winnr,
+            padding=not virtual,
         )
-        # images are rendered into virtual lines following the current line,
-        # which also needs to exist as the extmark is placed there
-        return " \n", canvas.img_size(self.img_identifier)["height"]
+        height = canvas.img_size(self.img_identifier)["height"]
+        if virtual:
+            # Molten's own virtual lines hold every row the picture occupies, so the box
+            # outputbuffer.py draws round the output encloses it rather than stopping
+            # above it. `outputbox.image_placeholder` has the measurement.
+            return outputbox.image_placeholder(height), 0
+        # In the float the picture is one line of the display buffer and image.nvim pads
+        # around it, which is what a window with a border of its own wants.
+        return " \n", height
 
 
 class OutputStatus(Enum):
