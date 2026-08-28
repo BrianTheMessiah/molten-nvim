@@ -53,6 +53,7 @@ class MoltenOptions:
     image_provider: str
     limit_output_chars: int
     open_cmd: Optional[str]
+    output_box: bool
     output_crop_border: bool
     output_show_exec_time: bool
     output_show_more: bool
@@ -93,6 +94,11 @@ class MoltenOptions:
             ("molten_image_location", "both"), # "both", "float", "virt"
             ("molten_image_provider", "none"),
             ("molten_open_cmd", None),
+            # Whether inline output is drawn inside a box carrying its cell's number, with
+            # any picture's rows reserved among the box's own virtual lines. Off gives what
+            # every molten before this fork did: the status header on the first virtual
+            # line, and a picture's rows reserved by image.nvim on a mark of its own.
+            ("molten_output_box", True),
             ("molten_output_crop_border", True),
             ("molten_output_show_exec_time", True),
             ("molten_output_show_more", False),

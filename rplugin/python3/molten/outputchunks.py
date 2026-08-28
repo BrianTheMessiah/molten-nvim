@@ -161,23 +161,28 @@ class ImageOutputChunk(OutputChunk):
         if not (loc == "both" or (loc == "virt" and virtual) or (loc == "float" and not virtual)):
             return "", 0
 
+        # Only the boxed inline output reserves a picture's rows itself. The float has a
+        # border of its own, and with `g:molten_output_box` off there is no box to enclose
+        # anything, so both leave the reserving to image.nvim as molten always did.
+        boxed = virtual and options.output_box
+
         self.img_identifier = canvas.add_image(
             self.img_path,
             f"{'virt-' if virtual else ''}{self.img_path}",
-            outputbox.image_column(virtual),
+            outputbox.image_column(boxed),
             lineno,
             bufnr,
             winnr,
-            not virtual,
+            not boxed,
         )
         height = canvas.img_size(self.img_identifier)["height"]
-        if virtual:
+        if boxed:
             # Molten's own virtual lines hold every row the picture occupies, so the box
             # outputbuffer.py draws round the output encloses it rather than stopping
             # above it. `outputbox.image_placeholder` has the measurement.
             return outputbox.image_placeholder(height), 0
-        # In the float the picture is one line of the display buffer and image.nvim pads
-        # around it, which is what a window with a border of its own wants.
+        # image.nvim pads around a single line of its own, which is what the float -- a
+        # window with a border already -- wants, and what unboxed inline output had.
         return " \n", height
 
 

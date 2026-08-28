@@ -257,9 +257,11 @@ class OutputBuffer:
         if win_row > last:
             win_row = last
 
-        # The kernel's own lines are wrapped against the box's inside, not the window's,
-        # or a line as wide as the window wraps into the border drawn at its right.
-        inner_limit = max(1, win_width - outputbox.COLUMNS)
+        # With the box drawn, the kernel's own lines are wrapped against its inside rather
+        # than the window's, or a line as wide as the window wraps into the border at its
+        # right. Without it, the window's text area is the whole of what there is.
+        boxed = self.options.output_box
+        inner_limit = max(1, win_width - outputbox.COLUMNS) if boxed else win_width
         shape = (
             win_col,
             win_row,
@@ -267,6 +269,55 @@ class OutputBuffer:
             win_height,
         )
         lines, _, pictures = self.build_output_text(shape, anchor.bufno, True)
+        virt_lines = (
+            self._boxed_lines(lines, pictures, inner_limit, anchor)
+            if boxed
+            else self._plain_lines(lines)
+        )
+
+        self.virt_text_id = buf.api.set_extmark(
+            self.extmark_namespace,
+            win_row,
+            0,
+            {"virt_lines": virt_lines},
+        )
+        self.canvas.present()
+
+    def _plain_lines(self, lines: List[str]) -> List[List[Tuple[str, str]]]:
+        """Molten's own virtual lines, one chunk each, with no box drawn round them.
+
+        What `g:molten_output_box` being off means, and what every molten before this fork
+        did. The first of these lines is the status header, and two of this config's live
+        suites read it as their whole contract -- which is why the box is an option and not
+        a change of behaviour.
+
+        lines: every row of the output, header first.
+        """
+        count = len(lines)
+        if count > self.options.virt_text_max_lines:
+            lines = lines[: self.options.virt_text_max_lines - 1]
+            lines.append(f"󰁅 {count - self.options.virt_text_max_lines + 1} More Lines ")
+        return [[(line, self.options.hl.virtual_text)] for line in lines]
+
+    def _boxed_lines(
+        self,
+        lines: List[str],
+        pictures: List[Tuple[int, int, int]],
+        inner_limit: int,
+        anchor: Position,
+    ) -> List[List[Tuple[str, str]]]:
+        """The output set inside a box, with every picture's rows reserved among them.
+
+        The pictures are told where to paint here rather than left to the editor, and
+        before `present`, so that a picture's FIRST paint already lands on the rows the box
+        reserved. Left to realignment it would paint at the anchor's own screen row -- over
+        the code -- until a cursor move recomputed the offset.
+
+        lines: every row of the output, header first.
+        pictures: `(row, height, width)` per picture, as `build_output_text` reports them.
+        inner_limit: the most columns the content area may have.
+        anchor: where the output is hung, which is the cell's last line.
+        """
         lines = self._truncate_output(lines)
         visible = self._visible_pictures(pictures, len(lines))
 
@@ -274,31 +325,21 @@ class OutputBuffer:
         for _, row, height, _ in visible:
             image_rows.update(range(row, row + height))
 
-        self.virt_text_id = buf.api.set_extmark(
-            self.extmark_namespace,
-            win_row,
-            0,
-            {
-                "virt_lines": outputbox.box(
-                    lines,
-                    [self.nvim.funcs.strdisplaywidth(line) for line in lines],
-                    image_rows,
-                    [width for _, _, _, width in visible],
-                    self._cell_ordinal(anchor),
-                    inner_limit,
-                    self.options.hl.box,
-                    self.options.hl.box_ordinal,
-                    self.options.hl.box_image,
-                    self.options.hl.virtual_text,
-                ),
-            },
+        rows = outputbox.box(
+            lines,
+            [self.nvim.funcs.strdisplaywidth(line) for line in lines],
+            image_rows,
+            [width for _, _, _, width in visible],
+            self._cell_ordinal(anchor),
+            inner_limit,
+            self.options.hl.box,
+            self.options.hl.box_ordinal,
+            self.options.hl.box_image,
+            self.options.hl.virtual_text,
         )
-        # Before `present`, so a picture's FIRST paint already lands on the rows the box
-        # reserved. Left to the editor's own realignment it would paint at the anchor's own
-        # screen row -- over the code -- until a cursor move recomputed the offset.
         for chunk, row, _, _ in visible:
             self.canvas.set_offset(chunk.img_identifier, outputbox.image_offset(row))
-        self.canvas.present()
+        return rows
 
     def _truncate_output(self, lines: List[str]) -> List[str]:
         """The output's rows cut to `virt_text_max_lines`, with a row saying what was cut.
