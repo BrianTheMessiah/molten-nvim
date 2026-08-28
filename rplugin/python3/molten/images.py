@@ -50,6 +50,7 @@ class Canvas(ABC):
         y: int,
         bufnr: int,
         winnr: int | None = None,
+        padding: bool = True,
     ) -> str:
         """
         Add an image to the canvas.
@@ -66,6 +67,12 @@ class Canvas(ABC):
           corner).
         - bufnr: int
           The buffer number for the buffer in which to draw the image.
+        - padding: bool
+          Whether the image provider should reserve the rows the picture occupies.
+          False when the caller has already reserved them among its own virtual
+          lines, which is how the output box encloses a picture: two providers of
+          the same rows are two extmarks on one line, and which of the two draws
+          first is decided by whichever was written last.
 
         Returns:
         str the identifier for the image
@@ -106,7 +113,8 @@ class NoCanvas(Canvas):
         _x: int,
         _y: int,
         _bufnr: int,
-        _winnr: int,
+        _winnr: int | None = None,
+        _padding: bool = True,
     ) -> None:
         pass
 
@@ -164,13 +172,14 @@ class ImageNvimCanvas(Canvas):
         y: int,
         bufnr: int,
         winnr: int | None = None,
+        padding: bool = True,
     ) -> str:
         img = self.image_api.from_file(
             path,
             {
                 "id": identifier,
                 "buffer": bufnr,
-                "with_virtual_padding": True,
+                "with_virtual_padding": padding,
                 "x": x,
                 "y": y,
                 "window": winnr,
@@ -239,7 +248,8 @@ class WeztermCanvas(Canvas):
         _x: int,
         _y: int,
         _bufnr: int,
-        _winnr: int,
+        _winnr: int | None = None,
+        _padding: bool = True,
     ) -> str | dict[str, str]:
         """Adds an image to the queue to be rendered by Wezterm via the place method"""
         img = {"path": path, "id": identifier}

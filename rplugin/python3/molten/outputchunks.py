@@ -168,7 +168,7 @@ class ImageOutputChunk(OutputChunk):
             lineno,
             bufnr,
             winnr,
-            padding=not virtual,
+            not virtual,
         )
         height = canvas.img_size(self.img_identifier)["height"]
         if virtual:
