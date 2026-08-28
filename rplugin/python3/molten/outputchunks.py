@@ -164,7 +164,7 @@ class ImageOutputChunk(OutputChunk):
         self.img_identifier = canvas.add_image(
             self.img_path,
             f"{'virt-' if virtual else ''}{self.img_path}",
-            0,
+            outputbox.image_column(virtual),
             lineno,
             bufnr,
             winnr,

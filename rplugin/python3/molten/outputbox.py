@@ -34,10 +34,14 @@ CORNER_BOTTOM_RIGHT = "╯"
 SIDE = "│"
 RULE = "─"
 
-#: What a body row costs: `│ ` on the left and ` │` on the right. Output has to be wrapped
-#: to this many columns fewer than the window's text area, or the kernel's own lines wrap
-#: into the box's right edge.
-COLUMNS = 4
+#: What the box's left side costs: the `│` and the space after it. `body_row` sets text past
+#: it, and a picture has to be sent to the same column or it paints over the side itself.
+INDENT = 2
+
+#: What a body row costs in all: `│ ` on the left and ` │` on the right. Output has to be
+#: wrapped to this many columns fewer than the window's text area, or the kernel's own lines
+#: wrap into the box's right edge.
+COLUMNS = INDENT * 2
 
 #: How the cell's number is written, and the word is the whole point. `Out[7]` a row above
 #: is the seventh thing this KERNEL RAN; this 3 is the third cell in the FILE, and the two
@@ -208,6 +212,25 @@ def image_offset(row: int) -> int:
     row: the picture's first row, 0-indexed among the output's own rows.
     """
     return row + 1
+
+
+def image_column(virtual: bool) -> int:
+    """Which column of the anchor's window a picture's left edge is sent to.
+
+    The row a picture goes at is `image_offset`; this is the other half of the same
+    question, and it was wrong in a way nothing on the screen could show. Molten sent every
+    picture to column 0 of the window's text area -- which is where the box's own `│` is --
+    so the plot painted over its left side on every row it occupied, and left the last two
+    columns of the content area bare on the right. Measured on a real screen at 45x120: the
+    box's side sat at column 14 and the picture's first column was written at 14 as well.
+    Terminal graphics are painted OVER the grid rather than into it, so the border was still
+    in the screen's cells and only the picture was visible there.
+
+    The float keeps 0: it has a border of its own and image.nvim pads inside it.
+
+    virtual: whether this is the inline output, which is the only one drawn in a box.
+    """
+    return INDENT if virtual else 0
 
 
 def image_rows_visible(row: int, height: int, kept: int) -> bool:
