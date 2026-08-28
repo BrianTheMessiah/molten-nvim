@@ -289,6 +289,7 @@ class OutputBuffer:
                     self.options.hl.box,
                     self.options.hl.box_ordinal,
                     self.options.hl.box_image,
+                    self.options.hl.virtual_text,
                 ),
             },
         )

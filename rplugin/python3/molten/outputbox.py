@@ -98,8 +98,19 @@ def top_rule(inner: int) -> str:
     return CORNER_TOP_LEFT + RULE * (inner + 2) + CORNER_TOP_RIGHT
 
 
-def body_row(line: str, width: int, inner: int) -> str:
-    """One row of output, set inside the box's two sides.
+def body_row(line: str, width: int, inner: int) -> Tuple[str, str, str]:
+    """One row of output, set inside the box's two sides, in three pieces.
+
+    Three and not one because the frame and the kernel's own words have to be told apart
+    AFTERWARDS. The editor reads molten's virt_lines back for two things -- the run state a
+    cell's gutter button shows, and the traceback `\\mt` opens -- and both of them take a
+    whole virtual line as its text. Given one chunk they read `│ Out[3]: ✓ Done 0.0s │`,
+    frame and all. The middle piece carries the output's own highlight and every other
+    piece the box's, so a reader can keep one and drop the rest by group, whether or not a
+    box was drawn at all.
+
+    The padding goes with the RIGHT side rather than with the text, so the middle piece is
+    the row exactly as the kernel wrote it, trailing spaces and all -- or none.
 
     A row wider than the content area is not cut: it is the kernel's own output and the box
     is decoration, so the box's right side is pushed out rather than the text losing its
@@ -109,7 +120,7 @@ def body_row(line: str, width: int, inner: int) -> str:
     width: that text's width in display columns, which is not its length in bytes.
     inner: the content area's width in columns.
     """
-    return SIDE + " " + line + " " * max(0, inner - width) + " " + SIDE
+    return SIDE + " ", line, " " * max(0, inner - width) + " " + SIDE
 
 
 def image_row(inner: int) -> Tuple[str, str, str]:
@@ -157,6 +168,7 @@ def box(
     hl: str,
     ordinal_hl: str,
     image_hl: str,
+    text_hl: str,
 ) -> List[List[Tuple[str, str]]]:
     """Every row of the boxed output, as Neovim's `virt_lines` wants them.
 
@@ -173,6 +185,8 @@ def box(
     ordinal_hl: the group the number is drawn in, a step out of the frame's.
     image_hl: the group a picture's reserved rows are drawn in, which is how the config
         finds them.
+    text_hl: the group the kernel's own words are drawn in. Every OTHER group here begins
+        `MoltenOutputBox`, which is how a reader tells the output from its frame.
     """
     label = label_text(ordinal)
     inner = inner_width(widths, image_widths, label, limit)
@@ -182,7 +196,8 @@ def box(
             left, middle, right = image_row(inner)
             rows.append([(left, hl), (middle, image_hl), (right, hl)])
         else:
-            rows.append([(body_row(line, widths[index], inner), hl)])
+            left, text, right = body_row(line, widths[index], inner)
+            rows.append([(left, hl), (text, text_hl), (right, hl)])
     rows.append(
         [(text, ordinal_hl if is_label else hl) for text, is_label in bottom_rule(inner, label)]
     )
