@@ -43,21 +43,45 @@ INDENT = 2
 #: wrap into the box's right edge.
 COLUMNS = INDENT * 2
 
-#: How the cell's number is written, and the word is the whole point. `Out[7]` a row above
-#: is the seventh thing this KERNEL RAN; this 3 is the third cell in the FILE, and the two
-#: disagree the instant anything is re-run. The header sits inside the box, so without the
-#: word the two numbers would be one row apart with nothing to tell them apart.
-ORDINAL_TEXT = "Cell %d"
+#: How the cell's number is written, on the box's TOP rule.
+#:
+#: Asked for: "move the output name to the top and label it cell output number". It used to
+#: sit on the bottom rule, where the keys still are.
+#:
+#: THE WORDING HAS TO CLEAR TWO THINGS, and each of them is a number a few rows away.
+#:
+#:  * `lua/molten_markers.lua`'s own top rule, over the cell's `# @@`, says `Cell 11`. Two
+#:    top rules a few rows apart both reading `Cell 11` is worse than the bottom rule was,
+#:    so this one has to say which of the two boxes it opens. `output` is the word that
+#:    does it, and one word is the whole of the difference -- a reader matching the two
+#:    boxes up the screen still sees the same `Cell 11` token in both.
+#:  * `Out[7]` sits INSIDE this box, one row down, and its 7 is the seventh thing the
+#:    KERNEL RAN where this 11 is the eleventh cell in the FILE. They disagree the instant
+#:    anything is re-run.
+#:
+#: So the number stays welded to the word `Cell`, exactly as it is in the code box's rule,
+#: and `output` follows as a noun. It cannot be read as a third count, because there is no
+#: digit after it. `Output of cell 11` was the alternative and is worse: it ends in a
+#: number, one row above an `Out[7]:` that also ends in a number, which is the collision
+#: this spelling exists to avoid.
+#:
+#: Lower case on `output` deliberately -- `Cell 11 Output` reads as two labels.
+ORDINAL_TEXT = "Cell %d output"
 
-#: What the bottom rule puts either side of the number: two glyphs and a space before, one
+#: What the top rule puts either side of the label: two glyphs and a space before, one
 #: space after -- a fold's summary shape.
+#:
+#: Every character of both is one display column, which is the invariant the whole module's
+#: arithmetic rests on: Python's `len` counts code points, so `len` is a column count here
+#: only while nothing wider than one column gets in. `─` is three bytes to one column and
+#: passes; a private-use Nerd Font glyph would not.
 LABEL_LEAD = RULE * 2 + " "
 LABEL_TRAIL = " "
 
-#: What the bottom rule puts either side of the keys it teaches, at the end opposite the
-#: number. LABEL_LEAD and LABEL_TRAIL mirrored, read from the right corner inwards, so the
-#: two labels sit in the rule the same way from their own ends of it: a space against the
-#: rule, then the words, then a space and two glyphs against the corner. Measured on a real
+#: What the bottom rule puts either side of the keys it teaches. LABEL_LEAD and
+#: LABEL_TRAIL mirrored, read from the right corner inwards, so a label set into a rule
+#: sits the same way whichever end of whichever rule it is at: a space against the rule,
+#: then the words, then a space and two glyphs against the corner. Measured on a real
 #: screen with only `RULE * 2` as the trail, and `\mV VisiData──╯` reads as a word running
 #: into the border.
 HINT_LEAD = " "
@@ -139,7 +163,7 @@ def truncate(lines: Sequence[str], kept: int) -> List[str]:
 
 
 def label_text(ordinal: Optional[int]) -> str:
-    """One cell's number as the bottom rule writes it.
+    """One cell's number as the top rule writes it.
 
     ordinal: the cell's 1-indexed position in the file, or None when the output belongs to
         no cell -- a `\\ml` line evaluation, or a cell whose marker has been deleted.
@@ -158,12 +182,12 @@ def inner_width(
     The widest thing that has to fit inside it, and never wider than the window leaves room
     for. Three things compete: the output's own rows, the pictures among them -- which are
     painted over their rows rather than being text in them, so no row's width mentions one
-    -- and the number in the bottom rule, which needs `len(label) + 3` columns of the rule
+    -- and the number in the top rule, which needs `len(label) + 3` columns of the rule
     it is set into.
 
     widths: display columns of each output row, in order.
     image_widths: display columns of each picture in the output.
-    label: the bottom rule's label, from `label_text`; empty for no number.
+    label: the top rule's label, from `label_text`; empty for no number.
     limit: the most columns the content area may have, which is the window's text area less
         `COLUMNS`.
     """
@@ -173,12 +197,59 @@ def inner_width(
     return max(1, min(wanted, limit))
 
 
-def top_rule(inner: int) -> str:
-    """The box's top edge, as one string.
+def label_rule(inner: int, label: str, left: str, right: str) -> List[Tuple[str, str]]:
+    """A rule with one label set into its LEFT end, in the pieces it is painted in.
+
+    A LABEL TOO WIDE FOR ITS RULE IS DROPPED, NOT SQUEEZED, and that is the measured part.
+    `inner_width` normally reserves the columns a label needs, but it is also bound by what
+    the window leaves, so a narrow enough window clamps the box below them. Writing the
+    label out in full then pushes the right corner off the end -- and a box missing a
+    corner reads as broken, where a box with no label reads as a box.
 
     inner: the content area's width in columns, from `inner_width`.
+    label: the words to set into the rule; empty for a rule with none.
+    left: the corner the rule opens with.
+    right: the corner it closes with.
     """
-    return CORNER_TOP_LEFT + RULE * (inner + 2) + CORNER_TOP_RIGHT
+    span = inner + 2
+    pieces: List[Tuple[str, str]] = [(left, ROLE_FRAME)]
+    used = 0
+
+    if len(LABEL_LEAD) + len(label) + len(LABEL_TRAIL) > span:
+        label = ""
+
+    if label:
+        pieces.append((LABEL_LEAD, ROLE_FRAME))
+        pieces.append((label, ROLE_ORDINAL))
+        pieces.append((LABEL_TRAIL, ROLE_FRAME))
+        used = len(LABEL_LEAD) + len(label) + len(LABEL_TRAIL)
+
+    pieces.append((RULE * max(0, span - used), ROLE_FRAME))
+    pieces.append((right, ROLE_FRAME))
+    return pieces
+
+
+def top_rule(inner: int, label: str = "") -> List[Tuple[str, str]]:
+    """The box's top edge, carrying the cell's number, in the pieces it is painted in.
+
+    THE NUMBER IS HERE AND NOT ON THE BOTTOM RULE, which is where it used to be: "move the
+    output name to the top and label it cell output number". It is still written over
+    dashes that were going to be drawn anyway, so it still costs no row of screen and still
+    does not widen the box; only which end of the box it is written at has changed.
+
+    What it gains by moving: the first thing drawn for an output is now the thing that says
+    whose output it is. An output taller than the window pushed its own label off the
+    bottom of the screen, so a reader scrolling down through one met the `Out[N]:` header
+    -- a different number about the same cell -- before anything said which cell they were
+    looking at.
+
+    Pieces rather than a string because the label is painted a step out of the rule it sits
+    in, and there is no composing two highlight groups inside one chunk.
+
+    inner: the content area's width in columns, from `inner_width`.
+    label: the cell's number as `label_text` writes it; empty for no number.
+    """
+    return label_rule(inner, label, CORNER_TOP_LEFT, CORNER_TOP_RIGHT)
 
 
 def body_row(line: str, width: int, inner: int) -> Tuple[str, str, str]:
@@ -244,43 +315,32 @@ def hint_fit(entries: Sequence[Tuple[str, int]], room: int) -> Tuple[str, int]:
     return HINT_SEPARATOR.join(taken), width
 
 
-def bottom_rule(
-    inner: int, label: str, hints: Sequence[Tuple[str, int]] = ()
-) -> List[Tuple[str, str]]:
-    """The box's bottom edge, in the pieces it is painted in.
+def bottom_rule(inner: int, hints: Sequence[Tuple[str, int]] = ()) -> List[Tuple[str, str]]:
+    """The box's bottom edge, teaching the keys this output answers to.
 
-    The number goes HERE and not on a row of its own, so it costs no line of screen, and
-    the keys a reader can press on this output go at the other end of the same rule for
-    the same reason. Both are written OVER dashes that were going to be drawn anyway:
-    neither widens the box, and a box too narrow for a hint simply has none.
+    The keys go here and not on a row of their own, so they cost no line of screen: they
+    are written OVER dashes that were going to be drawn anyway, they never widen the box,
+    and a box too narrow for one simply has none.
 
-    Pieces rather than a string because each label is painted a step out of the rule it
-    sits in, and there is no composing two highlight groups inside one chunk. Every piece
+    THE NUMBER USED TO SHARE THIS RULE and now opens the box instead -- see `top_rule`.
+    The keys keep the right-hand end they always had, and gain the room the number was
+    using: at the box's own reported width of 54 columns that is three keys before the
+    move and all four after it. `HINT_GAP` still holds a run of rule against the left
+    corner, so the keys stay a label set into a border rather than a rule that begins with
+    words.
+
+    Pieces rather than a string because the keys are painted a step out of the rule they
+    sit in, and there is no composing two highlight groups inside one chunk. Every piece
     carries the role it is painted in, which `box` turns into a group.
 
-    inner: the content area's width in columns.
-    label: the bottom rule's label, from `label_text`; empty for no number.
+    inner: the content area's width in columns, from `inner_width`.
     hints: `(text, display width)` per key the rule may teach, in order; empty for none.
     """
     span = inner + 2
     pieces: List[Tuple[str, str]] = [(CORNER_BOTTOM_LEFT, ROLE_FRAME)]
     used = 0
 
-    # A number wider than the rule it is set into is dropped, not squeezed. `inner_width`
-    # normally reserves the columns for it, but it is also bound by what the window leaves,
-    # so a window narrow enough clamps the box below what the number needs -- and the old
-    # arithmetic then wrote the number out in full and pushed the right corner off the end.
-    # A box missing a corner reads as broken; a box with no number on it reads as a box.
-    if len(LABEL_LEAD) + len(label) + len(LABEL_TRAIL) > span:
-        label = ""
-
-    if label:
-        pieces.append((LABEL_LEAD, ROLE_FRAME))
-        pieces.append((label, ROLE_ORDINAL))
-        pieces.append((LABEL_TRAIL, ROLE_FRAME))
-        used += len(LABEL_LEAD) + len(label) + len(LABEL_TRAIL)
-
-    room = span - used - len(HINT_LEAD) - len(HINT_TRAIL) - HINT_GAP
+    room = span - len(HINT_LEAD) - len(HINT_TRAIL) - HINT_GAP
     hint, hint_width = hint_fit(hints, max(0, room))
 
     tail: List[Tuple[str, str]] = []
@@ -310,9 +370,9 @@ def box(
 ) -> List[List[Tuple[str, str]]]:
     """Every row of the boxed output, as Neovim's `virt_lines` wants them.
 
-    One list of `(text, highlight)` chunks per screen row: the top rule, every output row
-    between the two sides, then the bottom rule carrying the cell's number at one end and
-    the keys this output answers to at the other.
+    One list of `(text, highlight)` chunks per screen row: the top rule carrying the cell's
+    number, every output row between the two sides, then the bottom rule teaching the keys
+    this output answers to.
 
     lines: the output's rows, header first.
     widths: each row's width in display columns, in the same order.
@@ -334,7 +394,10 @@ def box(
     """
     label = label_text(ordinal)
     inner = inner_width(widths, image_widths, label, limit)
-    rows: List[List[Tuple[str, str]]] = [[(top_rule(inner), hl)]]
+    groups = {ROLE_FRAME: hl, ROLE_ORDINAL: ordinal_hl, ROLE_HINT: hint_hl or hl}
+    rows: List[List[Tuple[str, str]]] = [
+        [(text, groups[role]) for text, role in top_rule(inner, label)]
+    ]
     for index, line in enumerate(lines):
         if index in image_rows:
             left, middle, right = image_row(inner)
@@ -342,8 +405,7 @@ def box(
         else:
             left, text, right = body_row(line, widths[index], inner)
             rows.append([(left, hl), (text, text_hl), (right, hl)])
-    groups = {ROLE_FRAME: hl, ROLE_ORDINAL: ordinal_hl, ROLE_HINT: hint_hl or hl}
-    rows.append([(text, groups[role]) for text, role in bottom_rule(inner, label, hints)])
+    rows.append([(text, groups[role]) for text, role in bottom_rule(inner, hints)])
     return rows
 
 
