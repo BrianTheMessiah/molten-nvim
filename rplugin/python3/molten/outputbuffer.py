@@ -318,7 +318,7 @@ class OutputBuffer:
         inner_limit: the most columns the content area may have.
         anchor: where the output is hung, which is the cell's last line.
         """
-        lines = self._truncate_output(lines)
+        lines = self._truncate_output(lines, pictures)
         visible = self._visible_pictures(pictures, len(lines))
 
         image_rows = set()
@@ -341,19 +341,22 @@ class OutputBuffer:
             self.canvas.set_offset(chunk.img_identifier, outputbox.image_offset(row))
         return rows
 
-    def _truncate_output(self, lines: List[str]) -> List[str]:
-        """The output's rows cut to `virt_text_max_lines`, with a row saying what was cut.
+    def _truncate_output(
+        self, lines: List[str], pictures: List[Tuple[int, int, int]]
+    ) -> List[str]:
+        """The output's rows cut to what fits, with a row saying what was cut.
 
-        Two fewer than the option says, because the box's own top and bottom rules are
-        virtual lines too and the option is a budget of screen rows.
+        The arithmetic is `outputbox.kept_rows`, and its docstring has why the frame is
+        not charged to the budget and why a picture's rows are never the ones cut. Both
+        halves are the same bug: a plot that silently was not there.
 
         lines: every row of the output, header first.
+        pictures: `(row, height, width)` per picture, as `build_output_text` reports them.
         """
-        budget = self.options.virt_text_max_lines - 2
-        if budget < 1 or len(lines) <= budget:
-            return lines
-        hidden = len(lines) - budget + 1
-        return lines[: budget - 1] + [f"󰁅 {hidden} More Lines "]
+        kept = outputbox.kept_rows(
+            self.options.virt_text_max_lines, outputbox.image_extent(pictures)
+        )
+        return outputbox.truncate(lines, kept)
 
     def _visible_pictures(
         self, pictures: List[Tuple[int, int, int]], kept: int

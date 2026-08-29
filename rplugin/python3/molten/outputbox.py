@@ -54,6 +54,65 @@ ORDINAL_TEXT = "Cell %d"
 LABEL_LEAD = RULE * 2 + " "
 LABEL_TRAIL = " "
 
+#: What the last row of a cut output says. The count includes this row itself, since it
+#: takes the place of a row rather than being added after them.
+MORE_LINES_TEXT = "󰁅 %d More Lines "
+
+
+def image_extent(pictures: Sequence[Tuple[int, int, int]]) -> int:
+    """One row past the last row any picture in the output occupies.
+
+    Zero when the output has no pictures, which is what makes it harmless as a floor.
+
+    pictures: `(row, height, width)` per picture, as the output buffer reports them, with
+        `row` an index into the output's own rows.
+    """
+    return max([row + height for row, height, _ in pictures] + [0])
+
+
+def kept_rows(max_lines: int, extent: int) -> int:
+    """How many of the output's own rows the box is allowed to draw.
+
+    THE FRAME IS NOT CHARGED TO THE READER. `virt_text_max_lines` counts the OUTPUT's
+    rows -- that is what it counts with the box turned off, and what every molten before
+    this fork meant by it. Taking the two rules out of that budget made turning the box on
+    silently cost two rows of every output, which is half of why a plot could vanish.
+
+    THE OTHER HALF IS THE FLOOR, AND IT IS THE PICTURE. A row of a picture that the
+    truncation cuts is not a row of text lost: `image_rows_visible` takes the whole
+    picture off the canvas rather than let it paint over the `More Lines` row, so the
+    reader gets an empty frame where the plot was, and a plot is the thing they ran the
+    cell to see. So a picture's rows are never among the ones cut.
+
+    Reported, and measured: a 21-row plot in a 22-row output with `virt_text_max_lines`
+    at 20 kept 18 rows, and 1 + 21 > 18 took the plot off the canvas. Note that no
+    accounting of the two frame rows alone could have saved it -- image.nvim's own
+    `max_height` is 24 rows in this configuration against a `virt_text_max_lines` of 20,
+    so a full-height figure does not fit in the budget however the frame is counted.
+
+    The floor is bounded, because that `max_height` bounds a picture. `extent + 1` and not
+    `extent` because the `More Lines` row REPLACES a row rather than following the kept
+    ones, so it has to land past the picture's last row or the plot paints over the very
+    marker that says the plot was cut.
+
+    Text after a picture is still cut, and still says how much.
+
+    max_lines: `g:molten_virt_text_max_lines`.
+    extent: one past the last row any picture occupies, from `image_extent`.
+    """
+    return max(1, max_lines, extent + 1)
+
+
+def truncate(lines: Sequence[str], kept: int) -> List[str]:
+    """The output's rows cut to `kept`, the last of them saying how many stand behind it.
+
+    lines: every row of the output, header first.
+    kept: how many rows may be drawn, from `kept_rows`.
+    """
+    if len(lines) <= kept:
+        return list(lines)
+    return list(lines[: kept - 1]) + [MORE_LINES_TEXT % (len(lines) - kept + 1)]
+
 
 def label_text(ordinal: Optional[int]) -> str:
     """One cell's number as the bottom rule writes it.
