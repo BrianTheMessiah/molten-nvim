@@ -336,6 +336,8 @@ class OutputBuffer:
             self.options.hl.box_ordinal,
             self.options.hl.box_image,
             self.options.hl.virtual_text,
+            self._box_hints(),
+            self.options.hl.box_hint,
         )
         for chunk, row, _, _ in visible:
             self.canvas.set_offset(chunk.img_identifier, outputbox.image_offset(row))
@@ -386,6 +388,45 @@ class OutputBuffer:
             elif chunk.img_identifier is not None:
                 self.canvas.remove_image(chunk.img_identifier)
         return visible
+
+    def _box_hints(self) -> List[Tuple[str, int]]:
+        """The keys the bottom rule may teach, as `(text, display width)` in offered order.
+
+        Asked of the editor for the same reason the cell's number is: only it knows what is
+        mapped, and a list written here would be a second declaration of keys the editor
+        already declares -- which is the one thing a hint must not be, since a hint that
+        disagrees with the keymap is worse than none.
+
+        Widths come back measured rather than counted, because `strdisplaywidth` is the
+        only thing that can answer how wide a string is on this screen, and the rule is
+        sized in columns.
+
+        Empty for any configuration that does not provide `molten_hint`, which is every
+        configuration but this one: the rule is then drawn with its number and no keys.
+        """
+        try:
+            entries = self.nvim.exec_lua(
+                "local ok, hint = pcall(require, 'molten_hint')\n"
+                "if not ok or not hint.entries then return {} end\n"
+                "return hint.entries()"
+            )
+        except Exception:
+            return []
+        if not isinstance(entries, list):
+            return []
+        hints = []
+        for entry in entries:
+            if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                text, width = entry
+                # `bytes` and not just `str`: whether msgpack strings arrive decoded is a
+                # property of the session the remote-plugin host happened to open, not of
+                # this call, and a hint that silently became `b'\\mo output'` would be
+                # drawn with the quotes in it.
+                if isinstance(text, bytes):
+                    text = text.decode("utf-8", "replace")
+                if isinstance(text, str) and isinstance(width, int):
+                    hints.append((text, width))
+        return hints
 
     def _cell_ordinal(self, anchor: Position) -> Optional[int]:
         """Which cell of the file this output belongs to, counting from one.

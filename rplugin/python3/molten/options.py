@@ -20,6 +20,7 @@ class HL:
     box = "MoltenOutputBox"
     box_ordinal = "MoltenOutputBoxOrdinal"
     box_image = "MoltenOutputBoxImage"
+    box_hint = "MoltenOutputBoxHint"
 
     defaults = {
         border_norm: "FloatBorder",
@@ -36,6 +37,10 @@ class HL:
         # exists to be FOUND rather than to be seen: `molten_images.output_offset` counts
         # the rows above a picture by looking for it.
         box_image: virtual_text,
+        # The keys the bottom rule teaches. Quieter than the frame on purpose: a hint is
+        # read once and then skipped over for the rest of the session, so it must not
+        # compete with the cell's number or with the output itself.
+        box_hint: virtual_text,
     }
 
 

@@ -54,6 +54,30 @@ ORDINAL_TEXT = "Cell %d"
 LABEL_LEAD = RULE * 2 + " "
 LABEL_TRAIL = " "
 
+#: What the bottom rule puts either side of the keys it teaches, at the end opposite the
+#: number. LABEL_LEAD and LABEL_TRAIL mirrored, read from the right corner inwards, so the
+#: two labels sit in the rule the same way from their own ends of it: a space against the
+#: rule, then the words, then a space and two glyphs against the corner. Measured on a real
+#: screen with only `RULE * 2` as the trail, and `\mV VisiData──╯` reads as a word running
+#: into the border.
+HINT_LEAD = " "
+HINT_TRAIL = " " + RULE * 2
+
+#: What separates two keys on the rule. Two spaces, as `switchboard/hintbar.lua` separates
+#: its own -- one space and `\mo output \me execute` reads as one phrase.
+HINT_SEPARATOR = "  "
+
+#: The fewest rule glyphs that must be left between the number and the keys. Below this the
+#: two run together and stop reading as two labels set into a border.
+HINT_GAP = 3
+
+#: What a piece of the bottom rule is, which is how `box` knows what to paint it in. Three
+#: and not two because the keys are neither the frame nor the cell's number: they are a
+#: teaching aid, and the reader's eye should pass over them on the way to the output.
+ROLE_FRAME = "frame"
+ROLE_ORDINAL = "ordinal"
+ROLE_HINT = "hint"
+
 #: What the last row of a cut output says. The count includes this row itself, since it
 #: takes the place of a row rather than being added after them.
 MORE_LINES_TEXT = "󰁅 %d More Lines "
@@ -195,26 +219,79 @@ def image_row(inner: int) -> Tuple[str, str, str]:
     return SIDE + " ", " " * inner, " " + SIDE
 
 
-def bottom_rule(inner: int, label: str) -> List[Tuple[str, bool]]:
+def hint_fit(entries: Sequence[Tuple[str, int]], room: int) -> Tuple[str, int]:
+    """As many of the hint's keys as `room` columns will hold, and what they measure.
+
+    Taken from the FRONT and dropped from the right, never from the middle: the editor
+    sends them in the order a reader wants them, so a box too narrow for all four teaches
+    the first two rather than a scattering of whichever happened to be short.
+
+    The widths are given rather than counted. A `─` is three bytes to one column and only
+    Neovim can answer that question, which is the same reason every other width in this
+    module is handed in.
+
+    entries: `(text, display width)` per key, in the order they are offered.
+    room: how many columns the hint may occupy, and nothing else.
+    """
+    taken: List[str] = []
+    width = 0
+    for text, columns in entries:
+        wanted = width + columns + (len(HINT_SEPARATOR) if taken else 0)
+        if wanted > room:
+            break
+        taken.append(text)
+        width = wanted
+    return HINT_SEPARATOR.join(taken), width
+
+
+def bottom_rule(
+    inner: int, label: str, hints: Sequence[Tuple[str, int]] = ()
+) -> List[Tuple[str, str]]:
     """The box's bottom edge, in the pieces it is painted in.
 
-    The number goes HERE and not on a row of its own, so it costs no line of screen. Pieces
-    rather than a string because the number is painted a step out of the rule it sits in,
-    and there is no composing two highlight groups inside one chunk. Each piece carries
-    whether it is the number.
+    The number goes HERE and not on a row of its own, so it costs no line of screen, and
+    the keys a reader can press on this output go at the other end of the same rule for
+    the same reason. Both are written OVER dashes that were going to be drawn anyway:
+    neither widens the box, and a box too narrow for a hint simply has none.
+
+    Pieces rather than a string because each label is painted a step out of the rule it
+    sits in, and there is no composing two highlight groups inside one chunk. Every piece
+    carries the role it is painted in, which `box` turns into a group.
 
     inner: the content area's width in columns.
     label: the bottom rule's label, from `label_text`; empty for no number.
+    hints: `(text, display width)` per key the rule may teach, in order; empty for none.
     """
     span = inner + 2
-    if not label:
-        return [(CORNER_BOTTOM_LEFT + RULE * span + CORNER_BOTTOM_RIGHT, False)]
-    trail = span - len(LABEL_LEAD) - len(label) - len(LABEL_TRAIL)
-    return [
-        (CORNER_BOTTOM_LEFT + LABEL_LEAD, False),
-        (label, True),
-        (LABEL_TRAIL + RULE * max(0, trail) + CORNER_BOTTOM_RIGHT, False),
-    ]
+    pieces: List[Tuple[str, str]] = [(CORNER_BOTTOM_LEFT, ROLE_FRAME)]
+    used = 0
+
+    # A number wider than the rule it is set into is dropped, not squeezed. `inner_width`
+    # normally reserves the columns for it, but it is also bound by what the window leaves,
+    # so a window narrow enough clamps the box below what the number needs -- and the old
+    # arithmetic then wrote the number out in full and pushed the right corner off the end.
+    # A box missing a corner reads as broken; a box with no number on it reads as a box.
+    if len(LABEL_LEAD) + len(label) + len(LABEL_TRAIL) > span:
+        label = ""
+
+    if label:
+        pieces.append((LABEL_LEAD, ROLE_FRAME))
+        pieces.append((label, ROLE_ORDINAL))
+        pieces.append((LABEL_TRAIL, ROLE_FRAME))
+        used += len(LABEL_LEAD) + len(label) + len(LABEL_TRAIL)
+
+    room = span - used - len(HINT_LEAD) - len(HINT_TRAIL) - HINT_GAP
+    hint, hint_width = hint_fit(hints, max(0, room))
+
+    tail: List[Tuple[str, str]] = []
+    if hint:
+        tail = [(HINT_LEAD, ROLE_FRAME), (hint, ROLE_HINT), (HINT_TRAIL, ROLE_FRAME)]
+        used += len(HINT_LEAD) + hint_width + len(HINT_TRAIL)
+
+    pieces.append((RULE * max(0, span - used), ROLE_FRAME))
+    pieces.extend(tail)
+    pieces.append((CORNER_BOTTOM_RIGHT, ROLE_FRAME))
+    return pieces
 
 
 def box(
@@ -228,11 +305,14 @@ def box(
     ordinal_hl: str,
     image_hl: str,
     text_hl: str,
+    hints: Sequence[Tuple[str, int]] = (),
+    hint_hl: str = "",
 ) -> List[List[Tuple[str, str]]]:
     """Every row of the boxed output, as Neovim's `virt_lines` wants them.
 
     One list of `(text, highlight)` chunks per screen row: the top rule, every output row
-    between the two sides, then the bottom rule carrying the cell's number.
+    between the two sides, then the bottom rule carrying the cell's number at one end and
+    the keys this output answers to at the other.
 
     lines: the output's rows, header first.
     widths: each row's width in display columns, in the same order.
@@ -246,6 +326,11 @@ def box(
         finds them.
     text_hl: the group the kernel's own words are drawn in. Every OTHER group here begins
         `MoltenOutputBox`, which is how a reader tells the output from its frame.
+    hints: `(text, display width)` per key the bottom rule may teach, in the order the
+        editor offers them; empty for a rule that teaches none.
+    hint_hl: the group those keys are drawn in. It has to begin `MoltenOutputBox` like the
+        rest of the frame's, or `molten_output.is_frame_row` stops calling the bottom rule
+        a frame row and the keys leak into the traceback `\\mt` reads back.
     """
     label = label_text(ordinal)
     inner = inner_width(widths, image_widths, label, limit)
@@ -257,9 +342,8 @@ def box(
         else:
             left, text, right = body_row(line, widths[index], inner)
             rows.append([(left, hl), (text, text_hl), (right, hl)])
-    rows.append(
-        [(text, ordinal_hl if is_label else hl) for text, is_label in bottom_rule(inner, label)]
-    )
+    groups = {ROLE_FRAME: hl, ROLE_ORDINAL: ordinal_hl, ROLE_HINT: hint_hl or hl}
+    rows.append([(text, groups[role]) for text, role in bottom_rule(inner, label, hints)])
     return rows
 
 
